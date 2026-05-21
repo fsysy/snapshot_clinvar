@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "snapshot-clinvar"
+version = "0.1.0"
+description = "ClinVar 변이 임상 분류 시간 추이 추적 시스템"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "click>=8.1",
+    "tqdm>=4.66",
+    "plotly>=5.22",
+    "dash>=2.17",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.4",
+]
+
+[project.scripts]
+clinvar-tracker = "snapshot_clinvar.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/snapshot_clinvar"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+src = ["src", "tests"]
+line-length = 120
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
