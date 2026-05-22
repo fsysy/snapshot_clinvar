@@ -1,8 +1,25 @@
+# 다운로드 데이터 및 DB (대용량)
 data/
+
+# 로그 파일
+*.log
+
+# 환경 변수 / 시크릿
+.env
+.env.*
+
+# Python
 __pycache__/
 *.py[cod]
+*.pyo
+
+# 패키지 빌드
 .venv/
 *.egg-info/
 dist/
+build/
+
+# 도구 캐시
 .ruff_cache/
 .pytest_cache/
+.mypy_cache/
