@@ -1,17 +1,28 @@
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from ftplib import FTP
 
+logger = logging.getLogger(__name__)
+
 _FTP_HOST = "ftp.ncbi.nlm.nih.gov"
-_FTP_DIR = "/pub/clinvar/xml"
-_BASE_HTTPS = "https://ftp.ncbi.nlm.nih.gov/pub/clinvar/xml"
+_BASE_HTTPS = "https://ftp.ncbi.nlm.nih.gov"
+
+# 현재 릴리즈 (2025+): /pub/clinvar/xml/
+_DIR_CURRENT = "/pub/clinvar/xml"
+# 구 VCV 아카이브 (2019-2024): /pub/clinvar/xml/VCV_xml_old_format/archive/YYYY/
+_DIR_VCV_ARCHIVE = "/pub/clinvar/xml/VCV_xml_old_format/archive"
+# 구 Full 아카이브 (2015-2018): /pub/clinvar/xml/RCV_xml_old_format/archive/YYYY/
+_DIR_FULL_ARCHIVE = "/pub/clinvar/xml/RCV_xml_old_format/archive"
 
 # ClinVarFullRelease_2017-01.xml.gz
 _RE_FULL = re.compile(r"^ClinVarFullRelease_(\d{4}-\d{2})\.xml\.gz$")
-# ClinVarVCVRelease_2024-01.xml.gz  또는  ClinVarVariationRelease_2024-01.xml.gz
+# ClinVarVCVRelease_2025-01.xml.gz  또는  ClinVarVariationRelease_2024-01.xml.gz
 _RE_VCV = re.compile(r"^ClinVar(?:VCV|Variation)Release_(\d{4}-\d{2})\.xml\.gz$")
+
+_YEAR_RE = re.compile(r"^(\d{4})$")
 
 
 @dataclass(slots=True)
@@ -55,13 +66,54 @@ def list_releases(
 
 def _fetch_all(since_ym: str, until_ym: str) -> list[ReleaseInfo]:
     """FTP에 접속해 조건에 맞는 릴리즈 목록을 반환한다."""
-    with FTP(_FTP_HOST) as ftp:
-        ftp.login()
-        entries = ftp.nlst(_FTP_DIR)
+    since_year = int(since_ym[:4])
+    until_year = int(until_ym[:4]) if until_ym != "9999-12" else 9999
 
     releases: list[ReleaseInfo] = []
+
+    logger.info("FTP 접속: %s (since=%s, until=%s)", _FTP_HOST, since_ym, until_ym)
+    with FTP(_FTP_HOST) as ftp:
+        ftp.login()
+
+        # 1) 현재 디렉토리 (2025+)
+        logger.debug("현재 디렉토리 스캔: %s", _DIR_CURRENT)
+        _collect_from_dir(ftp, _DIR_CURRENT, since_ym, until_ym, releases)
+
+        # 2) VCV 아카이브 (2019-2024) — 연도 서브디렉토리
+        logger.debug("VCV 아카이브 스캔: %s", _DIR_VCV_ARCHIVE)
+        _collect_from_yearly_archive(ftp, _DIR_VCV_ARCHIVE, since_year, until_year,
+                                     since_ym, until_ym, releases)
+
+        # 3) Full 아카이브 (2015-2018) — 연도 서브디렉토리
+        logger.debug("Full 아카이브 스캔: %s", _DIR_FULL_ARCHIVE)
+        _collect_from_yearly_archive(ftp, _DIR_FULL_ARCHIVE, since_year, until_year,
+                                     since_ym, until_ym, releases)
+
+    # 날짜 중복 제거: 같은 날짜면 vcv 우선 (full보다 정보 풍부)
+    seen: dict[str, ReleaseInfo] = {}
+    for r in releases:
+        if r.snapshot_date not in seen or r.parser_type == "vcv":
+            seen[r.snapshot_date] = r
+
+    result = sorted(seen.values(), key=lambda r: r.snapshot_date)
+    logger.info("릴리즈 %d건 수집 완료", len(result))
+    return result
+
+
+def _collect_from_dir(
+    ftp: FTP,
+    directory: str,
+    since_ym: str,
+    until_ym: str,
+    out: list[ReleaseInfo],
+) -> None:
+    """단일 디렉토리에서 릴리즈 파일을 수집한다."""
+    try:
+        entries = ftp.nlst(directory)
+    except Exception:
+        return
     for entry in entries:
-        name = entry.rsplit("/", 1)[-1]   # FTP가 전체 경로를 돌려줄 수도 있음
+        name = entry.rsplit("/", 1)[-1]
         m = _RE_FULL.match(name) or _RE_VCV.match(name)
         if not m:
             continue
@@ -69,8 +121,8 @@ def _fetch_all(since_ym: str, until_ym: str) -> list[ReleaseInfo]:
         if not (since_ym <= date <= until_ym):
             continue
         parser_type = "full" if _RE_FULL.match(name) else "vcv"
-        url = f"{_BASE_HTTPS}/{name}"
-        releases.append(ReleaseInfo(
+        url = f"{_BASE_HTTPS}{directory}/{name}"
+        out.append(ReleaseInfo(
             snapshot_date=date,
             filename=name,
             url=url,
@@ -78,8 +130,29 @@ def _fetch_all(since_ym: str, until_ym: str) -> list[ReleaseInfo]:
             parser_type=parser_type,
         ))
 
-    releases.sort(key=lambda r: r.snapshot_date)
-    return releases
+
+def _collect_from_yearly_archive(
+    ftp: FTP,
+    archive_dir: str,
+    since_year: int,
+    until_year: int,
+    since_ym: str,
+    until_ym: str,
+    out: list[ReleaseInfo],
+) -> None:
+    """연도 서브디렉토리 구조 아카이브에서 릴리즈를 수집한다."""
+    try:
+        year_entries = ftp.nlst(archive_dir)
+    except Exception:
+        return
+    for ye in year_entries:
+        year_name = ye.rsplit("/", 1)[-1]
+        if not _YEAR_RE.match(year_name):
+            continue
+        year = int(year_name)
+        if year < since_year or year > until_year:
+            continue
+        _collect_from_dir(ftp, f"{archive_dir}/{year_name}", since_ym, until_ym, out)
 
 
 def _apply_interval(releases: list[ReleaseInfo], interval_months: int) -> list[ReleaseInfo]:

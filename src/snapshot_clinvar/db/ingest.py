@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Iterator
 
 from ..parse.base import ParsedSubmission, ParsedVariant
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -52,11 +55,16 @@ def ingest_snapshot(
         {"variants_upserted": N, "vcv_diffs": N, "scv_diffs": N}
     """
     stats = {"variants_upserted": 0, "vcv_diffs": 0, "scv_diffs": 0}
+    logger.info("적재 시작: snapshot_id=%d", snapshot_id)
 
     for variant in variants:
         _upsert_variant(conn, variant, snapshot_id, stats)
 
     conn.commit()
+    logger.info(
+        "적재 완료: snapshot_id=%d — variants=%d, vcv_diffs=%d, scv_diffs=%d",
+        snapshot_id, stats["variants_upserted"], stats["vcv_diffs"], stats["scv_diffs"],
+    )
     return stats
 
 

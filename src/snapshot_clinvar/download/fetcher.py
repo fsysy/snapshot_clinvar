@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import subprocess
 from pathlib import Path
 
 from .ftp import ReleaseInfo
+
+logger = logging.getLogger(__name__)
 
 
 def download_release(
@@ -31,6 +34,7 @@ def download_release(
     dest_dir.mkdir(parents=True, exist_ok=True)
     dest_path = dest_dir / release.filename
 
+    logger.info("다운로드 시작: %s", release.filename)
     _wget(release.url, dest_path, show_progress=show_progress)
 
     if verify_md5:
@@ -39,12 +43,19 @@ def download_release(
         expected = _parse_md5_file(md5_path)
         actual = _md5_of(dest_path)
         if actual != expected:
+            msg = (
+                f"MD5 불일치: {release.filename} "
+                f"(expected={expected[:8]}…, actual={actual[:8]}…)"
+            )
+            logger.error(msg)
             raise RuntimeError(
                 f"MD5 불일치: {release.filename}\n"
                 f"  expected: {expected}\n"
                 f"  actual:   {actual}"
             )
+        logger.debug("MD5 검증 통과: %s", release.filename)
 
+    logger.info("다운로드 완료: %s (%s)", release.filename, _human_size(dest_path))
     return dest_path
 
 
@@ -57,8 +68,10 @@ def _wget(url: str, dest: Path, *, show_progress: bool = True) -> None:
     cmd = ["wget", "-c", "-O", str(dest), url]
     if not show_progress:
         cmd.insert(1, "-q")
+    logger.debug("wget: %s → %s", url, dest)
     result = subprocess.run(cmd, timeout=7200)
     if result.returncode != 0:
+        logger.error("wget 실패 (exit=%d): %s", result.returncode, url)
         raise RuntimeError(f"wget 실패 (exit={result.returncode}): {url}")
 
 
@@ -69,6 +82,16 @@ def _md5_of(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _human_size(path: Path) -> str:
+    """파일 크기를 읽기 쉬운 단위로 반환한다."""
+    n = path.stat().st_size
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024:
+            return f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} TB"
 
 
 def _parse_md5_file(md5_path: Path) -> str:
