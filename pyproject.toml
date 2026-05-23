@@ -13,6 +13,7 @@ dependencies = [
     "tqdm>=4.66",
     "plotly>=5.22",
     "dash>=2.17",
+    "lifelines>=0.30.3",
 ]
 
 [project.optional-dependencies]

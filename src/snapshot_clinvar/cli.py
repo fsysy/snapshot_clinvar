@@ -223,6 +223,65 @@ def ingest(snapshot_date, db_path, raw_dir, force):
 
 
 # ---------------------------------------------------------------------------
+# analyze
+# ---------------------------------------------------------------------------
+
+@main.command()
+@click.option("--db", "db_path", default=str(_DEFAULT_DB), show_default=True,
+              type=click.Path(), help="SQLite DB 경로")
+@click.option("--since", default="2019", show_default=True,
+              help="코호트 시작 연도 (left-truncation 제거)")
+@click.option("--min-variants", default=10, show_default=True,
+              help="유전자별 최소 변이 수 (미만 시 유전자별 결과 제외)")
+@click.option("--out", default=None, metavar="PATH",
+              help="결과 저장 경로")
+@click.option("--format", "fmt", default="table", show_default=True,
+              type=click.Choice(["table", "json", "csv"]),
+              help="출력 형식")
+def analyze(db_path, since, min_variants, out, fmt):
+    """VUS 재분류 패턴을 분석해 재평가 권고 주기를 산출한다."""
+    from snapshot_clinvar.analyze.cohort import build_vus_cohort
+    from snapshot_clinvar.analyze.survival import (
+        compute_overall, compute_by_direction, compute_gene_breakdown,
+    )
+    from snapshot_clinvar.analyze.report import format_table, format_json, write_csv
+
+    db = _open_db(Path(db_path))
+    click.echo(f"VUS 코호트 추출 중... (since={since})")
+    logger.info("analyze 시작: since=%s, min_variants=%d", since, min_variants)
+
+    cohort = build_vus_cohort(db, since_year=since)
+    click.echo(f"  → {len(cohort):,}개 변이 추출")
+    logger.info("cohort 추출 완료: %d건", len(cohort))
+
+    overall = compute_overall(cohort)
+    by_direction = compute_by_direction(cohort)
+    gene_df = compute_gene_breakdown(cohort, min_variants=min_variants)
+
+    if fmt == "table":
+        result = format_table(overall, by_direction, gene_df, cohort_since=since)
+        click.echo(result)
+        if out:
+            Path(out).write_text(result, encoding="utf-8")
+            click.echo(f"저장 완료: {out}")
+    elif fmt == "json":
+        result = format_json(overall, by_direction, gene_df, cohort_since=since)
+        click.echo(result)
+        if out:
+            Path(out).write_text(result, encoding="utf-8")
+            click.echo(f"저장 완료: {out}")
+    elif fmt == "csv":
+        if out:
+            write_csv(gene_df, Path(out))
+            click.echo(f"저장 완료: {out}")
+        else:
+            click.echo(gene_df.to_csv(index=False))
+
+    db.close()
+    logger.info("analyze 완료")
+
+
+# ---------------------------------------------------------------------------
 # query
 # ---------------------------------------------------------------------------
 
