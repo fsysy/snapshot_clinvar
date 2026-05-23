@@ -173,9 +173,11 @@ def ingest(snapshot_date, db_path, raw_dir, force):
     raw = Path(raw_dir)
 
     if snapshot_date:
-        files = sorted(raw.glob(f"*{snapshot_date}*.xml.gz"))
+        files = sorted(raw.glob(f"*{snapshot_date}*.xml.gz"),
+                       key=lambda p: _date_from_filename(p.name) or "")
     else:
-        files = sorted(raw.glob("*.xml.gz"))
+        files = sorted(raw.glob("*.xml.gz"),
+                       key=lambda p: _date_from_filename(p.name) or "")
 
     if not files:
         click.echo("적재할 파일이 없습니다.", err=True)
